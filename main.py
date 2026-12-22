@@ -53,33 +53,15 @@ async def make_tempgmail():
         if not address: raise RuntimeError(str(d2)[:200])
         return address, str(token), dict(c.cookies)
 
-async def make_vookmail():
+async def make_mailticking():
     async with httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=True) as c:
-        await c.get("https://www.vookmail.com")
-        r = await c.post("https://www.vookmail.com/api/v1/mailboxes", json={})
-        if r.status_code != 200: raise RuntimeError("VookMail درخواست ربات را مسدود کرد")
-        d = r.json()
-        return d["address"], "", dict(c.cookies)
-
-SITES = {"mailticking": "https://www.mailticking.com/", "dummyinbox": "https://dummyinbox.com/", "temptf": "https://temp.tf/"}
-
-async def make_generic(site):
-    async with httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=True) as c:
-        r = await c.get(SITES[site])
+        r = await c.get("https://www.mailticking.com/")
         if r.status_code != 200 or "Attention Required" in r.text:
-            raise RuntimeError(f"{site} درخواست ربات را مسدود کرد")
-        emails = [e for e in re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", r.text) if not e.endswith((".png", ".jpg", ".svg"))]
-        if not emails: raise RuntimeError(f"ایمیلی در {site} پیدا نشد؛ سایت با جاوااسکریپت ایمیل می‌سازد")
+            raise RuntimeError("MailTicking درخواست ربات را مسدود کرد")
+        emails = [e for e in re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", r.text)
+                  if not e.endswith((".png", ".jpg", ".svg")) and "support@" not in e]
+        if not emails: raise RuntimeError("ایمیلی در MailTicking پیدا نشد")
         return emails[0], "", dict(c.cookies)
-
-async def make_22do():
-    async with httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=True) as c:
-        r = await c.get("https://22.do/")
-        if r.status_code != 200 or "Attention Required" in r.text:
-            raise RuntimeError("22.do درخواست ربات را با Cloudflare مسدود کرد")
-        m = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", r.text)
-        if not m: raise RuntimeError("ایمیلی در 22.do پیدا نشد")
-        return m.group(0), "", dict(c.cookies)
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
@@ -88,7 +70,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         site = q.data.split(":")[1]
         await q.edit_message_text("⏳ دارم ایمیل موقت می‌سازم…")
         try:
-            address, token, _ = await (make_tempgmail() if site == "tempgmail" else make_22do() if site == "22do" else make_generic(site) if site in SITES else make_vookmail())
+            address, token, _ = await (make_tempgmail() if site == "tempgmail" else make_mailticking())
         except Exception as exc:
             await q.edit_message_text(f"⚠️ ساخته نشد: {exc}", reply_markup=menu()); return
         with db() as conn:
@@ -110,13 +92,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("🔄 دارم صندوق‌ها را بررسی می‌کنم…")
         found = []
         with db() as conn: rows = conn.execute("SELECT * FROM inboxes ORDER BY id DESC LIMIT 10").fetchall()
+        if any(r["site"] == "mailticking" for r in rows):
+            found.append("⚠️ صندوق MailTicking داخل ربات خوانده نمی‌شود؛ برای گرفتن کد، ایمیل TempGmail بگیر.")
         for r in rows:
+            if r["site"] != "tempgmail":
+                continue
             try:
                 async with httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=True) as c:
-                    if r["site"] == "tempgmail":
-                        resp = await c.get("https://tempgmail.io/api/messages", params={"address": r["address"]})
-                    else:
-                        resp = await c.get(f"https://www.vookmail.com/api/v1/mailboxes/{r['address']}/messages")
+                    resp = await c.get("https://tempgmail.io/api/messages", params={"address": r["address"]})
                     data = resp.json()
                     msgs = data if isinstance(data, list) else data.get("messages") or data.get("data") or []
                     for m in msgs[:5]:
@@ -129,7 +112,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("\n\n━━━━━━━━━━━━━━\n\n".join(found)[:3900] or "📭 ایمیل تازه‌ای نیست.", parse_mode="Markdown", reply_markup=menu())
     elif q.data == "change":
         await q.edit_message_text("🔀 ایمیل تازه از کدام سایت باشد؟", reply_markup=InlineKeyboardMarkup([
-            [btn("📧 TempGmail", "new:tempgmail", "success"), btn("📧 VookMail", "new:vookmail", "success")],
+            [btn("📧 TempGmail", "new:tempgmail", "success"), btn("📧 MailTicking", "new:mailticking", "success")],
             [btn("🔙 بازگشت", "back", "danger")]]))
     elif q.data == "clean":
         now = int(time.time())
