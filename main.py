@@ -20,10 +20,7 @@ def btn(t, d, s="primary"):
 def menu():
     return InlineKeyboardMarkup([
         [btn("📧 ایمیل جدید از TempGmail", "new:tempgmail", "success")],
-        [btn("📧 ایمیل جدید از VookMail", "new:vookmail", "success")],
-        [btn("📧 ایمیل جدید از 22.do", "new:22do", "success")],
-        [btn("📧 MailTicking", "new:mailticking", "success"), btn("📧 DummyInbox", "new:dummyinbox", "success")],
-        [btn("📧 temp.tf", "new:temptf", "success")],
+        [btn("📧 ایمیل جدید از MailTicking", "new:mailticking", "success")],
         [btn("📥 صندوق‌های من", "list", "primary"), btn("🔄 بررسی ایمیل‌ها", "check", "primary")],
         [btn("🔀 عوض‌کردن ایمیل", "change", "success")],
         [btn("🔙 بازگشت", "back", "danger")],
