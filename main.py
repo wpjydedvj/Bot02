@@ -9,7 +9,9 @@ DB = "email.db"
 
 def db():
     conn = sqlite3.connect(DB); conn.row_factory = sqlite3.Row
-    conn.execute("CREATE TABLE IF NOT EXISTS inboxes(id INTEGER PRIMARY KEY, site TEXT, address TEXT, token TEXT, seen TEXT DEFAULT '')")
+    conn.execute("CREATE TABLE IF NOT EXISTS inboxes(id INTEGER PRIMARY KEY, site TEXT, address TEXT, token TEXT, seen TEXT DEFAULT '', created INTEGER DEFAULT 0)")
+    try: conn.execute("ALTER TABLE inboxes ADD COLUMN created INTEGER DEFAULT 0")
+    except Exception: pass
     return conn
 
 def btn(t, d, s="primary"):
@@ -20,6 +22,7 @@ def menu():
         [btn("📧 ایمیل جدید از TempGmail", "new:tempgmail", "success")],
         [btn("📧 ایمیل جدید از VookMail", "new:vookmail", "success")],
         [btn("📥 صندوق‌های من", "list", "primary"), btn("🔄 بررسی ایمیل‌ها", "check", "primary")],
+        [btn("🔀 عوض‌کردن ایمیل", "change", "success")],
         [btn("🔙 بازگشت", "back", "danger")],
     ])
 
@@ -69,12 +72,19 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as exc:
             await q.edit_message_text(f"⚠️ ساخته نشد: {exc}", reply_markup=menu()); return
         with db() as conn:
-            conn.execute("INSERT INTO inboxes(site,address,token) VALUES(?,?,?)", (site, address, token))
-        await q.edit_message_text(f"✅ ایمیل موقت ساخته شد\n━━━━━━━━━━━━━━\n🌐 سایت: {site}\n📧 ایمیل:\n`{address}`\n\nروی ایمیل بزن تا کپی شود. بعد «🔄 بررسی ایمیل‌ها» را بزن.",
+            conn.execute("INSERT INTO inboxes(site,address,token,created) VALUES(?,?,?,?)", (site, address, token, int(time.time())))
+        mins = 10 if site == "tempgmail" else 1440
+        await q.edit_message_text(f"✅ ایمیل موقت ساخته شد\n━━━━━━━━━━━━━━\n🌐 سایت: {site}\n📧 ایمیل:\n`{address}`\n⏰ اعتبار: حدود {mins} دقیقه\n\nروی ایمیل بزن تا کپی شود. بعد «🔄 بررسی ایمیل‌ها» را بزن.",
             parse_mode="Markdown", reply_markup=menu())
     elif q.data == "list":
         with db() as conn: rows = conn.execute("SELECT * FROM inboxes ORDER BY id DESC LIMIT 20").fetchall()
-        text = "📥 صندوق‌های من\n━━━━━━━━━━━━━━\n" + ("\n".join(f"• {r['site']}: `{r['address']}`" for r in rows) or "هنوز ایمیلی نساخته‌ای.")
+        now=int(time.time())
+        lines=[]
+        for r in rows:
+            mins=10 if r["site"]=="tempgmail" else 1440
+            left=max(0, mins-(now-(r["created"] or now))//60)
+            lines.append(f"• {r['site']}: `{r['address']}`\n  ⏰ مانده: حدود {left} دقیقه")
+        text = "📥 صندوق‌های من\n━━━━━━━━━━━━━━\n" + ("\n".join(lines) or "هنوز ایمیلی نساخته‌ای.")
         await q.edit_message_text(text, parse_mode="Markdown", reply_markup=menu())
     elif q.data == "check":
         await q.edit_message_text("🔄 دارم صندوق‌ها را بررسی می‌کنم…")
@@ -97,6 +107,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception:
                 pass
         await q.edit_message_text("\n\n━━━━━━━━━━━━━━\n\n".join(found)[:3900] or "📭 ایمیل تازه‌ای نیست.", parse_mode="Markdown", reply_markup=menu())
+    elif q.data == "change":
+        await q.edit_message_text("🔀 ایمیل تازه از کدام سایت باشد؟", reply_markup=InlineKeyboardMarkup([
+            [btn("📧 TempGmail", "new:tempgmail", "success"), btn("📧 VookMail", "new:vookmail", "success")],
+            [btn("🔙 بازگشت", "back", "danger")]]))
     elif q.data == "back":
         await q.edit_message_text("📧 ربات ایمیل موقت", reply_markup=menu())
 
