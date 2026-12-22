@@ -1,4 +1,4 @@
-import re, sqlite3, threading, time
+import asyncio, re, sqlite3, threading, time
 import httpx
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
@@ -22,7 +22,7 @@ def menu():
         [btn("📧 ایمیل جدید از TempGmail", "new:tempgmail", "success")],
         [btn("📧 ایمیل جدید از MailTicking", "new:mailticking", "success")],
         [btn("📥 صندوق‌های من", "list", "primary"), btn("🔄 بررسی ایمیل‌ها", "check", "primary")],
-        [btn("🔀 عوض‌کردن ایمیل", "change", "success")],
+        [btn("🔀 عوض‌کردن ایمیل", "change", "success"), btn("🗑️ حذف تمام‌شده‌ها", "clean", "danger")],
         [btn("🔙 بازگشت", "back", "danger")],
     ])
 
@@ -123,7 +123,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         subject = m.get("subject", "بدون عنوان")
                         body = m.get("text") or m.get("body") or m.get("snippet") or ""
                         code = code_of(subject + " " + body)
-                        found.append(f"📧 {r['address']}\n📌 {subject}" + (f"\n🔢 کد: `{code}`" if code else "") + f"\n{body[:500]}")
+                        found.append(f"🔢 کد تأیید:\n`{code}`\n\n📧 {r['address']}\n📌 {subject}" if code else f"📧 {r['address']}\n📌 {subject}\n{body[:500]}")
             except Exception:
                 pass
         await q.edit_message_text("\n\n━━━━━━━━━━━━━━\n\n".join(found)[:3900] or "📭 ایمیل تازه‌ای نیست.", parse_mode="Markdown", reply_markup=menu())
@@ -131,14 +131,53 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("🔀 ایمیل تازه از کدام سایت باشد؟", reply_markup=InlineKeyboardMarkup([
             [btn("📧 TempGmail", "new:tempgmail", "success"), btn("📧 VookMail", "new:vookmail", "success")],
             [btn("🔙 بازگشت", "back", "danger")]]))
+    elif q.data == "clean":
+        now = int(time.time())
+        with db() as conn:
+            rows = conn.execute("SELECT * FROM inboxes").fetchall()
+            gone = 0
+            for r in rows:
+                mins = 10 if r["site"] == "tempgmail" else 1440
+                if now - (r["created"] or now) > mins * 60:
+                    conn.execute("DELETE FROM inboxes WHERE id=?", (r["id"],)); gone += 1
+        await q.edit_message_text(f"🗑️ {gone} صندوق تمام‌شده حذف شد.", reply_markup=menu())
     elif q.data == "back":
         await q.edit_message_text("📧 ربات ایمیل موقت", reply_markup=menu())
+
+async def watcher(app):
+    while True:
+        await asyncio.sleep(30)
+        try:
+            with db() as conn:
+                rows = conn.execute("SELECT * FROM inboxes ORDER BY id DESC LIMIT 10").fetchall()
+            for r in rows:
+                async with httpx.AsyncClient(timeout=20, headers=UA, follow_redirects=True) as c:
+                    if r["site"] == "tempgmail":
+                        resp = await c.get("https://tempgmail.io/api/messages", params={"address": r["address"]})
+                    else:
+                        continue
+                    data = resp.json()
+                    msgs = data if isinstance(data, list) else data.get("messages") or []
+                    for m in msgs[:3]:
+                        key = str(m.get("id") or m.get("subject"))
+                        if key and key not in (r["seen"] or ""):
+                            body = m.get("text") or m.get("body") or ""
+                            code = code_of((m.get("subject") or "") + " " + body)
+                            text = f"🔔 ایمیل تازه آمد!\n📧 {r['address']}\n📌 {m.get('subject','')}" + (f"\n\n🔢 کد تأیید:\n`{code}`" if code else "")
+                            await app.bot.send_message(ADMIN_ID, text, parse_mode="Markdown")
+                            with db() as conn:
+                                conn.execute("UPDATE inboxes SET seen=? WHERE id=?", ((r["seen"] or "") + "," + key, r["id"]))
+        except Exception:
+            pass
 
 def main():
     print("📧 ربات ایمیل موقت روشن شد", flush=True)
     app = Application.builder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(on_callback))
+    async def _post(application):
+        asyncio.create_task(watcher(application))
+    app.post_init = _post
     app.run_polling(drop_pending_updates=True)
 
 if __name__ == "__main__":
