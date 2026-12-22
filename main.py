@@ -22,6 +22,8 @@ def menu():
         [btn("📧 ایمیل جدید از TempGmail", "new:tempgmail", "success")],
         [btn("📧 ایمیل جدید از VookMail", "new:vookmail", "success")],
         [btn("📧 ایمیل جدید از 22.do", "new:22do", "success")],
+        [btn("📧 MailTicking", "new:mailticking", "success"), btn("📧 DummyInbox", "new:dummyinbox", "success")],
+        [btn("📧 temp.tf", "new:temptf", "success")],
         [btn("📥 صندوق‌های من", "list", "primary"), btn("🔄 بررسی ایمیل‌ها", "check", "primary")],
         [btn("🔀 عوض‌کردن ایمیل", "change", "success")],
         [btn("🔙 بازگشت", "back", "danger")],
@@ -62,6 +64,17 @@ async def make_vookmail():
         d = r.json()
         return d["address"], "", dict(c.cookies)
 
+SITES = {"mailticking": "https://www.mailticking.com/", "dummyinbox": "https://dummyinbox.com/", "temptf": "https://temp.tf/"}
+
+async def make_generic(site):
+    async with httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=True) as c:
+        r = await c.get(SITES[site])
+        if r.status_code != 200 or "Attention Required" in r.text:
+            raise RuntimeError(f"{site} درخواست ربات را مسدود کرد")
+        emails = [e for e in re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", r.text) if not e.endswith((".png", ".jpg", ".svg"))]
+        if not emails: raise RuntimeError(f"ایمیلی در {site} پیدا نشد؛ سایت با جاوااسکریپت ایمیل می‌سازد")
+        return emails[0], "", dict(c.cookies)
+
 async def make_22do():
     async with httpx.AsyncClient(timeout=30, headers=UA, follow_redirects=True) as c:
         r = await c.get("https://22.do/")
@@ -78,7 +91,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         site = q.data.split(":")[1]
         await q.edit_message_text("⏳ دارم ایمیل موقت می‌سازم…")
         try:
-            address, token, _ = await (make_tempgmail() if site == "tempgmail" else make_22do() if site == "22do" else make_vookmail())
+            address, token, _ = await (make_tempgmail() if site == "tempgmail" else make_22do() if site == "22do" else make_generic(site) if site in SITES else make_vookmail())
         except Exception as exc:
             await q.edit_message_text(f"⚠️ ساخته نشد: {exc}", reply_markup=menu()); return
         with db() as conn:
